@@ -393,3 +393,411 @@ BEGIN
     END
 END;
 GO
+
+
+/* ============================================================================
+   PROJECT  : Kanban Project Task Board (DBMS II)
+   DATABASE : VTYS2_253750008
+   PART 3   : Stored Procedure Layer (CRUD, Dynamic Search, and Business SP)
+   ============================================================================ */
+
+-- Drops existing procedures for idempotency
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Tasi;
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Ara;
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Listele;
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Sil;
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Guncelle;
+DROP PROCEDURE IF EXISTS dbo.usp_Gorev_Ekle;
+GO
+
+/* ----------------------------------------------------------------------------
+   1. SP: dbo.usp_Gorev_Ekle
+   Inserts a new task and returns the new ID via OUTPUT using SCOPE_IDENTITY().
+   Business Rule: Throws error 50001 if the column's WIP limit is full.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Ekle
+    @SutunId      INT,
+    @OlusturanId  INT,
+    @Baslik       NVARCHAR(150),
+    @Aciklama     NVARCHAR(1000) = NULL,
+    @Oncelik      TINYINT        = 2,
+    @AtananId     INT            = NULL,
+    @SonTarih     DATE           = NULL,
+    @YeniGorevId  INT            OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- 1) Input and entity validations
+    IF NULLIF(LTRIM(RTRIM(@Baslik)), N'') IS NULL
+        THROW 50004, N'Görev başlığı boş bırakılamaz.', 1;
+
+    IF @Oncelik NOT IN (1, 2, 3)
+        THROW 50006, N'Öncelik değeri 1 (Düşük), 2 (Orta) veya 3 (Yüksek) olmalıdır.', 1;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Kullanicilar WHERE KullaniciId = @OlusturanId AND AktifMi = 1)
+        THROW 50005, N'Oluşturan kullanıcı bulunamadı veya pasif durumda.', 1;
+
+    IF @AtananId IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM dbo.Kullanicilar WHERE KullaniciId = @AtananId AND AktifMi = 1)
+        THROW 50005, N'Atanan kullanıcı bulunamadı veya pasif durumda.', 1;
+
+    -- 2) Column existence and WIP limit check
+    DECLARE @WipLimiti   INT;
+    DECLARE @GorevSayisi INT;
+
+    SELECT
+        @WipLimiti   = WipLimiti,
+        @GorevSayisi = GorevSayisi
+    FROM dbo.Sutunlar
+    WHERE SutunId = @SutunId;
+
+    IF @@ROWCOUNT = 0
+        THROW 50003, N'Hedef sütun bulunamadı.', 1;
+
+    IF @WipLimiti IS NOT NULL AND @GorevSayisi >= @WipLimiti
+        THROW 50001, N'Hedef sütunun WIP (iş) limiti dolu! Yeni görev eklenemez.', 1;
+
+    -- 3) Calculate the next sequence number in the column and insert
+    DECLARE @YeniSiraNo INT;
+    SELECT @YeniSiraNo = ISNULL(MAX(SiraNo), 0) + 1
+    FROM dbo.Gorevler
+    WHERE SutunId = @SutunId;
+
+    INSERT INTO dbo.Gorevler (
+        SutunId, OlusturanId, AtananId, Baslik, Aciklama, Oncelik, SiraNo, SonTarih
+    )
+    VALUES (
+        @SutunId, @OlusturanId, @AtananId, LTRIM(RTRIM(@Baslik)), @Aciklama, @Oncelik, @YeniSiraNo, @SonTarih
+    );
+
+-- Even though the trigger (GorevLoglari) generates its own IDENTITY, SCOPE_IDENTITY() returns only GorevId
+SET @YeniGorevId = CAST(SCOPE_IDENTITY() AS INT);
+END;
+GO
+
+/* ----------------------------------------------------------------------------
+   2. SP: dbo.usp_Gorev_Guncelle
+   Updates an existing task's title, description, priority, assignee, and due date.
+   Business Rule: Throws error 50002 if the task is not found.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Guncelle
+    @GorevId   INT,
+    @Baslik    NVARCHAR(150),
+    @Aciklama  NVARCHAR(1000) = NULL,
+    @Oncelik   TINYINT        = 2,
+    @AtananId  INT            = NULL,
+    @SonTarih  DATE           = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Gorevler WHERE GorevId = @GorevId)
+        THROW 50002, N'Güncellenecek görev bulunamadı.', 1;
+
+    IF NULLIF(LTRIM(RTRIM(@Baslik)), N'') IS NULL
+        THROW 50004, N'Görev başlığı boş bırakılamaz.', 1;
+
+    IF @Oncelik NOT IN (1, 2, 3)
+        THROW 50006, N'Öncelik değeri 1 (Düşük), 2 (Orta) veya 3 (Yüksek) olmalıdır.', 1;
+
+    IF @AtananId IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM dbo.Kullanicilar WHERE KullaniciId = @AtananId AND AktifMi = 1)
+        THROW 50005, N'Atanan kullanıcı bulunamadı veya pasif durumda.', 1;
+
+    UPDATE dbo.Gorevler
+    SET
+        Baslik   = LTRIM(RTRIM(@Baslik)),
+        Aciklama = @Aciklama,
+        Oncelik  = @Oncelik,
+        AtananId = @AtananId,
+        SonTarih = @SonTarih
+    WHERE GorevId = @GorevId;
+END;
+GO
+
+/* ----------------------------------------------------------------------------
+   3. SP: dbo.usp_Gorev_Sil
+   Deletes a task and closes the SiraNo gap for subsequent cards in the same column.
+   Business Rule: Throws error 50002 if the task is not found.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Sil
+    @GorevId INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @SutunId INT;
+    DECLARE @SiraNo  INT;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        SELECT
+            @SutunId = SutunId,
+            @SiraNo  = SiraNo
+        FROM dbo.Gorevler
+        WHERE GorevId = @GorevId;
+
+        IF @@ROWCOUNT = 0
+            THROW 50002, N'Silinecek görev bulunamadı.', 1;
+
+        DELETE FROM dbo.Gorevler
+        WHERE GorevId = @GorevId;
+
+        -- Shift subsequent cards up by 1 to prevent ordering gaps in the column
+        UPDATE dbo.Gorevler
+        SET SiraNo = SiraNo - 1
+        WHERE SutunId = @SutunId
+          AND SiraNo > @SiraNo;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ----------------------------------------------------------------------------
+   4. SP: dbo.usp_Gorev_Listele
+   Lists tasks with board, column, user, tag, and both UDF results.
+   Lists all boards if @PanoId is passed as NULL.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Listele
+    @PanoId INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        g.GorevId,
+        p.PanoId,
+        p.PanoAdi,
+        s.SutunId,
+        s.SutunAdi,
+        g.SiraNo,
+        g.Baslik,
+        g.Oncelik,
+        CASE g.Oncelik
+            WHEN 1 THEN N'Düşük'
+            WHEN 2 THEN N'Orta'
+            WHEN 3 THEN N'Yüksek'
+        END AS OncelikMetni,
+        kOlusturan.AdSoyad AS OlusturanAdSoyad,
+        ISNULL(kAtanan.AdSoyad, N'Atanmamış') AS AtananAdSoyad,
+        g.SonTarih,
+        dbo.ufn_GorevGecikmeDurumu(g.SonTarih) AS GecikmeDurumu,
+        dbo.ufn_SutunDolulukOrani(s.SutunId)  AS SutunDolulukYuzde,
+        (
+            SELECT STRING_AGG(e.EtiketAdi, N', ') WITHIN GROUP (ORDER BY e.EtiketAdi)
+            FROM dbo.GorevEtiketleri ge
+            INNER JOIN dbo.Etiketler e ON e.EtiketId = ge.EtiketId
+            WHERE ge.GorevId = g.GorevId
+        ) AS Etiketler,
+        g.OlusturmaTarihi
+    FROM dbo.Gorevler g
+    INNER JOIN dbo.Sutunlar s
+        ON s.SutunId = g.SutunId
+    INNER JOIN dbo.Panolar p
+        ON p.PanoId = s.PanoId
+    INNER JOIN dbo.Kullanicilar kOlusturan
+        ON kOlusturan.KullaniciId = g.OlusturanId
+    LEFT JOIN dbo.Kullanicilar kAtanan
+        ON kAtanan.KullaniciId = g.AtananId
+    WHERE (@PanoId IS NULL OR p.PanoId = @PanoId)
+    ORDER BY
+        p.PanoId,
+        s.SiraNo,
+        g.SiraNo;
+END;
+GO
+
+/* ----------------------------------------------------------------------------
+   5. SP: dbo.usp_Gorev_Ara
+   Optional-parameter search: any filter passed as NULL is ignored.
+   Tag filtering uses EXISTS to prevent row duplication on multi-tagged tasks.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Ara
+    @PanoId      INT           = NULL,
+    @SutunId     INT           = NULL,
+    @AtananId    INT           = NULL,
+    @Oncelik     TINYINT       = NULL,
+    @EtiketId    INT           = NULL,
+    @AramaMetni  NVARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @AramaMetni = NULLIF(LTRIM(RTRIM(@AramaMetni)), N'');
+
+    SELECT
+        g.GorevId,
+        p.PanoAdi,
+        s.SutunAdi,
+        g.SiraNo,
+        g.Baslik,
+        g.Aciklama,
+        g.Oncelik,
+        ISNULL(kAtanan.AdSoyad, N'Atanmamış') AS AtananAdSoyad,
+        g.SonTarih,
+        dbo.ufn_GorevGecikmeDurumu(g.SonTarih) AS GecikmeDurumu
+    FROM dbo.Gorevler g
+    INNER JOIN dbo.Sutunlar s
+        ON s.SutunId = g.SutunId
+    INNER JOIN dbo.Panolar p
+        ON p.PanoId = s.PanoId
+    LEFT JOIN dbo.Kullanicilar kAtanan
+        ON kAtanan.KullaniciId = g.AtananId
+    WHERE (@PanoId IS NULL OR p.PanoId = @PanoId)
+      AND (@SutunId IS NULL OR g.SutunId = @SutunId)
+      AND (@AtananId IS NULL OR g.AtananId = @AtananId)
+      AND (@Oncelik IS NULL OR g.Oncelik = @Oncelik)
+      AND (
+            @AramaMetni IS NULL
+            OR g.Baslik LIKE N'%' + @AramaMetni + N'%'
+            OR g.Aciklama LIKE N'%' + @AramaMetni + N'%'
+          )
+      AND (
+            @EtiketId IS NULL
+            OR EXISTS (
+                SELECT 1
+                FROM dbo.GorevEtiketleri ge
+                WHERE ge.GorevId = g.GorevId
+                  AND ge.EtiketId = @EtiketId
+            )
+          )
+    ORDER BY
+        g.Oncelik DESC,
+        ISNULL(g.SonTarih, '9999-12-31') ASC,
+        g.GorevId ASC;
+END;
+GO
+
+/* ----------------------------------------------------------------------------
+   6. SP (BUSINESS SP): dbo.usp_Gorev_Tasi
+   Atomically moves a task to another column or new position using BEGIN TRAN + TRY...CATCH.
+   Rolls back all changes if the WIP limit is exceeded or an error occurs.
+   ---------------------------------------------------------------------------- */
+CREATE PROCEDURE dbo.usp_Gorev_Tasi
+    @GorevId      INT,
+    @HedefSutunId INT,
+    @HedefSiraNo  INT = 1
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @HedefSiraNo IS NULL OR @HedefSiraNo < 1
+        SET @HedefSiraNo = 1;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE @EskiSutunId INT;
+        DECLARE @EskiSiraNo  INT;
+
+        -- 1) Read and lock the task being moved
+        SELECT
+            @EskiSutunId = SutunId,
+            @EskiSiraNo  = SiraNo
+        FROM dbo.Gorevler WITH (UPDLOCK, HOLDLOCK)
+        WHERE GorevId = @GorevId;
+
+        IF @@ROWCOUNT = 0
+            THROW 50002, N'Taşınacak görev bulunamadı.', 1;
+
+        -- 2) Validate and lock the target column (prevents concurrent WIP limit breaches)
+        DECLARE @HedefWipLimiti   INT;
+        DECLARE @HedefGorevSayisi INT;
+
+        SELECT
+            @HedefWipLimiti   = WipLimiti,
+            @HedefGorevSayisi = GorevSayisi
+        FROM dbo.Sutunlar WITH (UPDLOCK, HOLDLOCK)
+        WHERE SutunId = @HedefSutunId;
+
+        IF @@ROWCOUNT = 0
+            THROW 50003, N'Hedef sütun bulunamadı.', 1;
+
+        -- 3A) REORDERING WITHIN THE SAME COLUMN
+        IF @EskiSutunId = @HedefSutunId
+        BEGIN
+            DECLARE @MevcutMaxSira INT;
+            SELECT @MevcutMaxSira = COUNT(*)
+            FROM dbo.Gorevler
+            WHERE SutunId = @EskiSutunId;
+
+            IF @HedefSiraNo > @MevcutMaxSira
+                SET @HedefSiraNo = @MevcutMaxSira;
+
+            IF @HedefSiraNo < @EskiSiraNo
+            BEGIN
+                -- Moving up: shift intermediate cards down by 1
+                UPDATE dbo.Gorevler
+                SET SiraNo = SiraNo + 1
+                WHERE SutunId = @EskiSutunId
+                  AND SiraNo >= @HedefSiraNo
+                  AND SiraNo < @EskiSiraNo;
+            END
+            ELSE IF @HedefSiraNo > @EskiSiraNo
+            BEGIN
+                -- Moving down: shift intermediate cards up by 1
+                UPDATE dbo.Gorevler
+                SET SiraNo = SiraNo - 1
+                WHERE SutunId = @EskiSutunId
+                  AND SiraNo > @EskiSiraNo
+                  AND SiraNo <= @HedefSiraNo;
+            END
+
+            UPDATE dbo.Gorevler
+            SET SiraNo = @HedefSiraNo
+            WHERE GorevId = @GorevId;
+        END
+        -- 3B) MOVING TO A DIFFERENT COLUMN
+        ELSE
+        BEGIN
+            -- WIP limit check (only required when moving to a different column)
+            IF @HedefWipLimiti IS NOT NULL AND @HedefGorevSayisi >= @HedefWipLimiti
+                THROW 50001, N'Hedef sütunun WIP (iş) limiti dolu! Görev taşınamadı.', 1;
+
+            -- Close the gap in the source column
+            UPDATE dbo.Gorevler
+            SET SiraNo = SiraNo - 1
+            WHERE SutunId = @EskiSutunId
+              AND SiraNo > @EskiSiraNo;
+
+            -- Clamp the target sequence number and open a slot in the target column
+            DECLARE @HedefMaxSira INT;
+            SELECT @HedefMaxSira = COUNT(*)
+            FROM dbo.Gorevler
+            WHERE SutunId = @HedefSutunId;
+
+            IF @HedefSiraNo > @HedefMaxSira + 1
+                SET @HedefSiraNo = @HedefMaxSira + 1;
+
+            UPDATE dbo.Gorevler
+            SET SiraNo = SiraNo + 1
+            WHERE SutunId = @HedefSutunId
+              AND SiraNo >= @HedefSiraNo;
+
+            -- Place the task into its new column and position (Triggers update counters and audit log)
+            UPDATE dbo.Gorevler
+            SET
+                SutunId = @HedefSutunId,
+                SiraNo  = @HedefSiraNo
+            WHERE GorevId = @GorevId;
+        END
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
