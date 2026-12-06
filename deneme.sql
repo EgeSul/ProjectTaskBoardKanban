@@ -1,6 +1,6 @@
 /* ============================================================================
    PROJECT  : Kanban Project Task Board (DBMS II)
-   DATABASE : VTYS2_253750008
+   DATABASE : VTYS2
    FILE     : deneme.sql
    PURPOSE  : Step-by-step testing and verification of all SP, UDF, View,
               Trigger, THROW, and ROLLBACK scenarios.
