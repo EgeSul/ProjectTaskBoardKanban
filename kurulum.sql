@@ -801,3 +801,141 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================================
+   PROJECT  : Kanban Project Task Board (DBMS II)
+   DATABASE : VTYS2_253750008
+   PART 4   : Seed Data (At Least 10 Rows per Main Table)
+   ============================================================================ */
+
+USE VTYS2_253750008;
+GO
+
+SET NOCOUNT ON;
+
+/* ----------------------------------------------------------------------------
+   1. KULLANICILAR (Users — 10 Rows; 10th user has AktifMi = 0 for inactive tests)
+   ---------------------------------------------------------------------------- */
+INSERT INTO dbo.Kullanicilar (AdSoyad, Eposta, SifreHash, Rol, AktifMi)
+VALUES
+    (N'Ege Sül',         N'ege.sul@kanbanproje.local',       CAST(HASHBYTES('SHA2_256', N'Ege!2026#1') AS VARBINARY(32)), N'Admin',           1),
+    (N'Ahmet Yılmaz',    N'ahmet.yilmaz@kanbanproje.local',  CAST(HASHBYTES('SHA2_256', N'Ahm!2026#2') AS VARBINARY(32)), N'ProjeYoneticisi', 1),
+    (N'Zeynep Kaya',     N'zeynep.kaya@kanbanproje.local',   CAST(HASHBYTES('SHA2_256', N'Zey!2026#3') AS VARBINARY(32)), N'ProjeYoneticisi', 1),
+    (N'Mert Demir',      N'mert.demir@kanbanproje.local',    CAST(HASHBYTES('SHA2_256', N'Mrt!2026#4') AS VARBINARY(32)), N'Uye',             1),
+    (N'Elif Çelik',      N'elif.celik@kanbanproje.local',    CAST(HASHBYTES('SHA2_256', N'Elf!2026#5') AS VARBINARY(32)), N'Uye',             1),
+    (N'Burak Şahin',     N'burak.sahin@kanbanproje.local',   CAST(HASHBYTES('SHA2_256', N'Brk!2026#6') AS VARBINARY(32)), N'Uye',             1),
+    (N'Selin Aydın',     N'selin.aydin@kanbanproje.local',   CAST(HASHBYTES('SHA2_256', N'Sln!2026#7') AS VARBINARY(32)), N'Uye',             1),
+    (N'Caner Özkan',     N'caner.ozkan@kanbanproje.local',   CAST(HASHBYTES('SHA2_256', N'Cnr!2026#8') AS VARBINARY(32)), N'Uye',             1),
+    (N'Derya Arslan',    N'derya.arslan@kanbanproje.local',  CAST(HASHBYTES('SHA2_256', N'Dry!2026#9') AS VARBINARY(32)), N'Uye',             1),
+    (N'Kaan Yıldız',     N'kaan.yildiz@kanbanproje.local',   CAST(HASHBYTES('SHA2_256', N'Kan!2026#0') AS VARBINARY(32)), N'Uye',             0);
+GO
+
+/* ----------------------------------------------------------------------------
+   2. PANOLAR (Boards — 10 Rows)
+   ---------------------------------------------------------------------------- */
+INSERT INTO dbo.Panolar (PanoAdi, Aciklama, OlusturanId)
+VALUES
+    (N'Kurumsal ERP Dönüşümü',       N'Muhasebe, stok ve insan kaynakları modüllerinin geçiş panosu.',  1),
+    (N'Mobil Bankacılık v2',         N'iOS ve Android uygulaması yeni tasarım ve güvenlik sprinti.',    2),
+    (N'Siber Güvenlik Denetimi',     N'Sızma testi bulguları ve zafiyet kapatma takip panosu.',         1),
+    (N'Öğrenci Bilgi Portalı',       N'Ders kaydı, not görüntüleme ve duyuru servisi geliştirme.',      3),
+    (N'E-Ticaret Ödeme Altyapısı',   N'3D Secure, sanal POS ve iade akışları geliştirme panosu.',       2),
+    (N'Veri Ambarı & BI Raporlama',  N'ETL süreçleri ve yönetici karar destek panoları.',               3),
+    (N'DevOps & CI/CD Otomasyonu',   N'Docker, otomatik test ve dağıtım hattı iyileştirmeleri.',        1),
+    (N'Müşteri Destek Masası',       N'SLA takibi ve öncelikli teknik destek talepleri.',               2),
+    (N'API Gateway Yenileme',        N'Rate limiting, JWT doğrulama ve sürümleme çalışmaları.',         1),
+    (N'Dokümantasyon & Eğitim',      N'Teknik kurulum kılavuzları ve ekip içi onboarding görevleri.',   3);
+GO
+
+/* ----------------------------------------------------------------------------
+   3. SUTUNLAR (Columns — 12 Rows; Board 1's "In Progress" column has WIP=3 and will be filled)
+   ---------------------------------------------------------------------------- */
+INSERT INTO dbo.Sutunlar (PanoId, SutunAdi, SiraNo, WipLimiti)
+VALUES
+    -- Pano 1 (SutunId: 1..4)
+    (1, N'Yapılacak',        1, NULL),
+    (1, N'Sürüyor',          2, 3),
+    (1, N'Test',             3, 2),
+    (1, N'Bitti',            4, NULL),
+    -- Pano 2 (SutunId: 5..8)
+    (2, N'Yapılacak',        1, NULL),
+    (2, N'Sürüyor',          2, 2),
+    (2, N'Kod İnceleme',     3, 2),
+    (2, N'Bitti',            4, NULL),
+    -- Pano 3 (SutunId: 9..10)
+    (3, N'Tespit Edilenler', 1, NULL),
+    (3, N'Kapatılanlar',     2, NULL),
+    -- Pano 4 (SutunId: 11..12)
+    (4, N'Analiz',           1, 2),
+    (4, N'Yayında',          2, NULL);
+GO
+
+/* ----------------------------------------------------------------------------
+   4. ETIKETLER (Tags — 10 Rows)
+   ---------------------------------------------------------------------------- */
+INSERT INTO dbo.Etiketler (EtiketAdi, RenkKodu)
+VALUES
+    (N'Bug',            '#EF4444'),
+    (N'Acil',           '#DC2626'),
+    (N'Backend',        '#2563EB'),
+    (N'Frontend',       '#0EA5E9'),
+    (N'Veritabanı',     '#7C3AED'),
+    (N'Güvenlik',       '#111827'),
+    (N'UI/UX',          '#EC4899'),
+    (N'Dokümantasyon',  '#6B7280'),
+    (N'Performans',     '#F59E0B'),
+    (N'Refactor',       '#10B981');
+GO
+
+/* ----------------------------------------------------------------------------
+   5. GOREVLER (Tasks — 12 Rows; Trigger counters and GorevLoglari populate automatically)
+   SutunId = 2 (WIP=3) is intentionally filled to 3/3 capacity (for THROW 50001 testing).
+   ---------------------------------------------------------------------------- */
+DECLARE @Bugun DATE = CAST(SYSDATETIME() AS DATE);
+
+INSERT INTO dbo.Gorevler (SutunId, OlusturanId, AtananId, Baslik, Aciklama, Oncelik, SiraNo, SonTarih)
+VALUES
+    -- SutunId 1: Board 1 / To Do (3 tasks)
+    (1, 1, 4,    N'SQL indeks optimizasyonu',        N'Fatura sorgularındaki tablo taramalarını covering index ile gider.',       3, 1, DATEADD(DAY, -4, @Bugun)),
+    (1, 2, 5,    N'Rol matrisi dokümantasyonu',      N'Admin, ProjeYoneticisi ve Uye yetkilerini tabloya dök.',                   1, 2, DATEADD(DAY, 10, @Bugun)),
+    (1, 1, NULL, N'E-posta bildirim şablonu',        N'Geciken görevler için HTML e-posta tasarımı hazırla.',                     2, 3, NULL),
+
+    -- SutunId 2: Board 1 / In Progress (3 tasks -> WIP 3/3 FULL!)
+    (2, 1, 4,    N'Fatura modülü SQL prosedürleri',  N'Aylık kapanış hesaplamalarını T-SQL SP içine taşı.',                       3, 1, DATEADD(DAY, -2, @Bugun)),
+    (2, 2, 6,    N'Stok aktarım API uç noktası',     N'Depolar arası transfer için atomik transaction ekle.',                     3, 2, @Bugun),
+    (2, 1, 7,    N'Kullanıcı giriş ekranı doğrulama',N'SHA2_256 parola doğrulama ve kilitlenme politikasını uygula.',             2, 3, DATEADD(DAY, 5, @Bugun)),
+
+    -- SutunId 3: Board 1 / Testing (1 task -> WIP 1/2 AVAILABLE)
+    (3, 2, 8,    N'Excel dışa aktarım testi',        N'Türkçe karakterlerin UTF-8 çıktıda bozulmadığını doğrula.',                2, 1, DATEADD(DAY, 3, @Bugun)),
+
+    -- SutunId 4: Board 1 / Done (1 task)
+    (4, 1, 4,    N'Veritabanı temel şema kurulumu',  N'7 tabloluk 3NF şema ve kısıtlamalar tamamlandı.',                          2, 1, DATEADD(DAY, -10, @Bugun)),
+
+    -- SutunId 5: Board 2 / To Do (1 task)
+    (5, 2, 9,    N'Biyometrik giriş akışı',          N'FaceID ve parmak izi oturum yenileme ekranını tasarla.',                   3, 1, DATEADD(DAY, 12, @Bugun)),
+
+    -- SutunId 6: Board 2 / In Progress (1 task -> WIP 1/2)
+    (6, 2, 5,    N'QR ile para transferi ekranı',    N'Kamera okuma ve anlık IBAN doğrulama bileşenini yaz.',                     3, 1, @Bugun),
+
+    -- SutunId 9: Board 3 / Reported Issues (1 task)
+    (9, 1, 6,    N'SQL Injection tarama raporu',     N'Eski raporlama uç noktalarını parametreli sorguya geçir.',                 3, 1, DATEADD(DAY, -1, @Bugun)),
+
+    -- SutunId 11: Board 4 / Analysis (1 task -> WIP 1/2)
+    (11, 3, 7,   N'Ders programı çakışma kuralı',    N'Aynı saatte iki ders seçilmesini engelleyen kuralı netleştir.',            2, 1, DATEADD(DAY, 8, @Bugun));
+GO
+
+/* ----------------------------------------------------------------------------
+   6. GOREVETIKETLERI (Task Tags — 16 Rows; N:M Relationship Examples)
+   ---------------------------------------------------------------------------- */
+INSERT INTO dbo.GorevEtiketleri (GorevId, EtiketId)
+VALUES
+    (1, 5), (1, 9),          -- SQL Index: Database, Performance
+    (2, 8),                  -- Role Matrix: Documentation
+    (3, 4), (3, 7),          -- Email Template: Frontend, UI/UX
+    (4, 3), (4, 5),          -- Invoice SP: Backend, Database
+    (5, 2), (5, 3),          -- Stock Transfer: Urgent, Backend
+    (6, 3), (6, 6),          -- Login Validation: Backend, Security
+    (7, 1),                  -- Excel Test: Bug
+    (9, 6), (9, 7),          -- Biometric Login: Security, UI/UX
+    (11, 1), (11, 6);        -- SQL Injection: Bug, Security
+GO
